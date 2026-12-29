@@ -65,9 +65,25 @@ python scripts/download_data.py --skip_download --data_dir ./data
 
 ## Training
 
-### Linear Probe (recommended starting point)
+### Linear Probe on Cached Features (recommended starting point)
 
-Freezes the DINOv2 backbone and only trains the classification head. Fast and gives a strong baseline:
+Runs every image through the frozen DINOv2 backbone once, saves the `[CLS]` embeddings to disk, then trains only the classification head on them. After the one-time extraction, each training run takes about 30 seconds:
+
+```bash
+# Once per backbone
+python src/extract_features.py --data_dir ./data --backbone facebook/dinov2-base
+
+# Repeat as often as you like
+python src/train_cached.py \
+    --feature_dir data/features/facebook_dinov2-base \
+    --run_name cached_linear_base
+```
+
+`train_cached.py` is configured through command-line flags and does not read `configs/default.yaml`.
+
+### Linear Probe on Images
+
+Trains the same head from raw images, re-running the backbone every epoch. Much slower, but applies data augmentation:
 
 ```bash
 python src/train.py --config configs/default.yaml
@@ -83,7 +99,7 @@ python src/train.py --config configs/default.yaml --mode fine_tune --epochs 15 -
 
 ### CLI Overrides
 
-Any config value can be overridden via command line:
+`train.py` settings can be overridden via command line:
 
 ```bash
 python src/train.py --config configs/default.yaml \
@@ -105,6 +121,12 @@ tensorboard --logdir logs/
 Evaluate a trained model on the held-out test set:
 
 ```bash
+# Trained with train_cached.py
+python src/evaluate_cached.py \
+    --feature_dir data/features/facebook_dinov2-base \
+    --checkpoint checkpoints/<run_name>/best_head.pt
+
+# Trained with train.py
 python src/evaluate.py --checkpoint checkpoints/<run_name>/best_model.pt
 ```
 
@@ -127,14 +149,19 @@ Results and plots are saved alongside the checkpoint.
 │   ├── dataset.py              # PyTorch Dataset, transforms, DataLoaders
 │   ├── model.py                # DINOv2 backbone + classification head
 │   ├── train.py                # Training loop with logging and checkpointing
-│   └── evaluate.py             # Test evaluation with metrics and plots
+│   ├── evaluate.py             # Test evaluation with metrics and plots
+│   ├── extract_features.py     # Cache DINOv2 embeddings to disk
+│   ├── train_cached.py         # Train the linear head on cached embeddings
+│   └── evaluate_cached.py      # Test evaluation for cached-feature heads
+├── notebooks/
+│   └── train_colab.ipynb       # Colab workflow: download, extract, train, evaluate
 ├── requirements.txt
 └── README.md
 ```
 
 ## Configuration
 
-All hyperparameters live in `configs/default.yaml`:
+Hyperparameters for `train.py` live in `configs/default.yaml`:
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
@@ -150,9 +177,20 @@ All hyperparameters live in `configs/default.yaml`:
 ## Handling Class Imbalance
 
 ISIC 2019 is heavily skewed (NV is ~52% of samples, DF/VASC are ~1%). This project addresses it with:
-- **Weighted random sampling** during training to oversample minority classes
 - **Inverse-frequency class weights** in the cross-entropy loss
 - **Balanced accuracy** as the primary model selection metric
+
+We deliberately do not also oversample minority classes. Combining oversampling with a weighted loss corrects for the imbalance twice, which dropped accuracy to 25% in an early run.
+
+`train_cached.py` can soften the class weights with `--weight_dampening`:
+
+| Option | Weight | Correction |
+|--------|--------|------------|
+| `none` (default) | `1/freq` | Strong |
+| `sqrt` | `sqrt(1/freq)` | Moderate |
+| `log` | `log(1 + 1/freq)` | Gentle |
+
+Here `freq` is the class's share of the training set. Use `--no_class_weights` to turn weighting off.
 
 ## References
 

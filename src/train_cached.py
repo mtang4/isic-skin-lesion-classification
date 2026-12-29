@@ -45,7 +45,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--weight_dampening", type=str, default="none",
         choices=["none", "sqrt", "log"],
-        help="Dampen class weights: none=raw 1/freq, sqrt=sqrt(1/freq), log=log(1/freq)",
+        help="Dampen class weights: none=1/freq, sqrt=sqrt(1/freq), log=log(1 + 1/freq)",
     )
     parser.add_argument("--device", type=str, default=None)
     parser.add_argument("--run_name", type=str, default=None)
@@ -81,13 +81,16 @@ def compute_class_weights(dataset: TensorDataset, dampening: str = "none") -> to
     Compute class weights from a TensorDataset.
 
     Dampening controls how aggressively we correct for imbalance:
-      - "none": raw inverse frequency (1/count). Strong correction.
+      - "none": inverse frequency (total/count). Strong correction.
       - "sqrt": sqrt of inverse frequency. Moderate correction.
-      - "log":  log of inverse frequency. Gentle correction.
+      - "log":  log(1 + inverse frequency). Gentle correction.
+
+    Frequencies are relative (count/total), not raw counts: log1p(1/count) is
+    approximately 1/count, so taking the log of raw counts would dampen nothing.
     """
     labels = dataset.tensors[1].numpy()
     counts = np.bincount(labels, minlength=len(CLASS_NAMES)).astype(np.float64)
-    weights = 1.0 / counts
+    weights = counts.sum() / counts
 
     if dampening == "sqrt":
         weights = np.sqrt(weights)
